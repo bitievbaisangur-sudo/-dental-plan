@@ -727,31 +727,40 @@ function planToothClick(planKey, tooth){
   }
   const idx = group.rows.findIndex(r=>r.tooth===tooth);
   if(idx>=0){
-    group.rows.splice(idx,1);
-    const arr = TEETH[tooth].financialPlanItems;
-    const ix2 = arr.findIndex(it=>it.procedureId===gid+'_'+tooth);
-    if(ix2>=0) arr.splice(ix2,1);
-    if(group.rows.length===0){
-      PLANS[planKey] = PLANS[planKey].filter(g=>g.id!==gid);
-      activeGroupId[planKey] = null;
-    }
-  } else {
-    group.rows.push({tooth, price:armed.item.defaultPrice});
-    TEETH[tooth].financialPlanItems.push({
-      procedureId: gid+'_'+tooth, procedureName:armed.item.label, price:armed.item.defaultPrice,
-      quantity:1, discount:0, total:armed.item.defaultPrice, plan:planKey
-    });
+    removePlanTooth(planKey, gid, tooth);
+    return;
   }
+  group.rows.push({tooth, price:armed.item.defaultPrice});
+  TEETH[tooth].financialPlanItems.push({
+    procedureId: gid+'_'+tooth, procedureName:armed.item.label, price:armed.item.defaultPrice,
+    quantity:1, discount:0, total:armed.item.defaultPrice, plan:planKey
+  });
+  renderPlans();
+  if(selectedFdi!==null) renderInfoPanel();
+}
+function removeToothPlanItem(groupId, tooth){
+  const items = TEETH[tooth].financialPlanItems;
+  const index = items.findIndex(item=>item.procedureId===groupId+'_'+tooth);
+  if(index>=0) items.splice(index,1);
+}
+function removePlanTooth(planKey, groupId, tooth){
+  const group = PLANS[planKey].find(g=>g.id===groupId);
+  if(!group || tooth===null) return;
+  const index = group.rows.findIndex(row=>row.tooth===tooth);
+  if(index<0) return;
+  if(group.rows.length===1){
+    removePlanGroup(planKey, groupId);
+    return;
+  }
+  group.rows.splice(index,1);
+  removeToothPlanItem(groupId, tooth);
   renderPlans();
   if(selectedFdi!==null) renderInfoPanel();
 }
 function removePlanGroup(planKey, groupId){
   const g = PLANS[planKey].find(x=>x.id===groupId);
   if(g) g.rows.forEach(r=>{
-    if(r.tooth===null) return;
-    const arr = TEETH[r.tooth].financialPlanItems;
-    const idx = arr.findIndex(it=>it.procedureId===groupId+'_'+r.tooth);
-    if(idx>=0) arr.splice(idx,1);
+    if(r.tooth!==null) removeToothPlanItem(groupId, r.tooth);
   });
   PLANS[planKey] = PLANS[planKey].filter(x=>x.id!==groupId);
   if(activeGroupId[planKey]===groupId) activeGroupId[planKey] = null;
@@ -805,10 +814,12 @@ function planGroupMarkup(planKey, g, index, total){
     const tail = hasQty
       ? ` ₽ × <input type="number" class="plan-row-qty" value="${r.qty}" onchange="updateRowQty('${planKey}','${g.id}',${toothArg},this.value)"> = <b>${(r.price*r.qty).toLocaleString('ru-RU')} ₽</b>`
       : ` ₽`;
+    const removeButton = r.tooth===null ? '' :
+      `<button type="button" class="chip-remove no-print" title="Убрать зуб ${r.tooth} из процедуры" aria-label="Убрать зуб ${r.tooth} из процедуры" onclick="removePlanTooth('${planKey}','${g.id}',${toothArg})">✕</button>`;
     return `<div class="plan-row ${r.done?'row-done':''}">
       <input type="checkbox" class="row-done-check" ${r.done?'checked':''} title="Выполнено" onchange="toggleRowDone('${planKey}','${g.id}',${toothArg},this.checked)">
       ${toothCell}<span class="plan-row-name">${g.label}</span>
-      ${priceInput}${tail}</div>`;
+      ${priceInput}${tail}${removeButton}</div>`;
   }).join('');
   const upDisabled = index===0 ? 'disabled' : '';
   const downDisabled = index===total-1 ? 'disabled' : '';
@@ -819,7 +830,7 @@ function planGroupMarkup(planKey, g, index, total){
         <span class="no-print" style="display:flex; gap:2px;">
           <button class="chip-remove" ${upDisabled} onclick="moveGroup('${planKey}','${g.id}',-1)">↑</button>
           <button class="chip-remove" ${downDisabled} onclick="moveGroup('${planKey}','${g.id}',1)">↓</button>
-          <button class="chip-remove" onclick="removePlanGroup('${planKey}','${g.id}')">✕</button>
+          <button type="button" class="chip-remove" title="Удалить всю процедуру" aria-label="Удалить всю процедуру" onclick="removePlanGroup('${planKey}','${g.id}')">✕</button>
         </span>
       </div>
       ${rows}
