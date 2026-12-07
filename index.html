@@ -112,6 +112,8 @@
   .plan-odonto .tooth-num{font-size:0.5rem;}
   .plan-head{padding:11px 14px; font-family:Georgia,serif; font-size:1rem; text-align:center;}
   .plan-body{padding:12px 14px 14px;}
+  .plan-copy-actions{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;}
+  .plan-copy-actions .btn-ghost:disabled{opacity:0.45; cursor:default;}
   .plan-groups{margin-top:10px; display:flex; flex-direction:column; gap:10px;}
   .plan-group{border:1px solid var(--line); border-radius:8px; padding:8px 10px;}
   .plan-group-head{display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:0.82rem; margin-bottom:6px;}
@@ -653,7 +655,7 @@ const PLAN_CATALOG = [
     {code:'crown_zro2_master', label:'Корона ZrO2 (мастер техник)', defaultPrice:35000},
     {code:'crown_pmma', label:'Коронка Pmma', defaultPrice:8000},
     {code:'veneer', label:'Винир', defaultPrice:28000},
-    {code:'veneer_master', label:'Винир (мастер техник)', defaultPrice:35000},
+    {code:'veneer_master', label:'Винир (мастер техник)', defaultPrice:40000},
     {code:'temp_crown', label:'Временная коронка прямым методом', defaultPrice:3000},
     {code:'waxup', label:'Wax up 1 зуба', defaultPrice:2500},
     {code:'impression', label:'Слепки 1 челюсти', defaultPrice:1500},
@@ -757,15 +759,62 @@ function removePlanTooth(planKey, groupId, tooth){
   renderPlans();
   if(selectedFdi!==null) renderInfoPanel();
 }
+function removeGroupToothItems(group){
+  group.rows.forEach(row=>{
+    if(row.tooth!==null) removeToothPlanItem(group.id, row.tooth);
+  });
+}
 function removePlanGroup(planKey, groupId){
   const g = PLANS[planKey].find(x=>x.id===groupId);
-  if(g) g.rows.forEach(r=>{
-    if(r.tooth!==null) removeToothPlanItem(groupId, r.tooth);
-  });
+  if(g) removeGroupToothItems(g);
   PLANS[planKey] = PLANS[planKey].filter(x=>x.id!==groupId);
   if(activeGroupId[planKey]===groupId) activeGroupId[planKey] = null;
   renderPlans();
   if(selectedFdi!==null) renderInfoPanel();
+}
+function copyComplexPlan(targetKey){
+  const target = PLAN_DEFS.find(plan=>plan.key===targetKey && plan.key!=='complex');
+  if(!target || !PLANS.complex.length) return;
+
+  function copy(){
+    const toothItems = [];
+    const groups = PLANS.complex.map(group=>{
+      const id = 'copy_'+targetKey+'_'+group.id;
+      const rows = group.rows.map(row=>{
+        if(row.tooth!==null){
+          const items = TEETH[row.tooth].financialPlanItems;
+          const source = items.find(item=>item.procedureId===group.id+'_'+row.tooth);
+          const quantity = row.qty ?? source?.quantity ?? 1;
+          const discount = source?.discount ?? 0;
+          toothItems.push({
+            items,
+            item: {
+              procedureId: id+'_'+row.tooth, procedureName: group.label,
+              price: row.price, quantity, discount, total: row.price*quantity-discount, plan: targetKey
+            }
+          });
+        }
+        return {...row};
+      });
+      return {...group, id, rows};
+    });
+    PLANS[targetKey].forEach(removeGroupToothItems);
+    toothItems.forEach(({items, item})=>items.push(item));
+    PLANS[targetKey] = groups;
+    activeGroupId[targetKey] = null;
+    armedProcedure[targetKey] = null;
+    renderPlans();
+    if(selectedFdi!==null) renderInfoPanel();
+    renderGrandTotal();
+  }
+
+  if(PLANS[targetKey].length){
+    customConfirm(`Заменить текущий план «${target.title}» копией комплексного?`, 'Заменить план', confirmed=>{
+      if(confirmed) copy();
+    });
+    return;
+  }
+  copy();
 }
 function updateRowPrice(planKey, groupId, tooth, value){
   const price = parseInt(value,10) || 0;
@@ -896,6 +945,12 @@ function renderPlanBox(def){
     : '<div class="empty">Пока пусто — выберите процедуру и кликните по зубам на схеме ниже.</div>';
   const armed = armedProcedure[def.key];
   const armedHint = armed ? `<div class="armed-hint" style="color:${armed.color}">Выбрано: ${armed.item.label} — кликайте по зубам на схеме</div>` : '';
+  const copyDisabled = PLANS.complex.length ? '' : 'disabled';
+  const copyActions = def.key==='complex' ? `
+    <div class="plan-copy-actions no-print">
+      <button type="button" class="btn-ghost" ${copyDisabled} onclick="copyComplexPlan('local')">Скопировать в локальный</button>
+      <button type="button" class="btn-ghost" ${copyDisabled} onclick="copyComplexPlan('alternative')">Скопировать в альтернативный</button>
+    </div>` : '';
   const prog = planProgress(def.key);
   const progressHtml = `
     <div class="plan-progress">
@@ -907,6 +962,7 @@ function renderPlanBox(def){
       <div class="plan-head" style="background:${def.bg}; color:${def.ink}">${def.title}</div>
       <div class="plan-body">
         ${progressHtml}
+        ${copyActions}
         <div class="cat-list">${catalogHtml}</div>
         ${armedHint}
         ${planOdontoMarkup(def.key)}
