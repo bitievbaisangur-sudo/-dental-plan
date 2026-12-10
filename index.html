@@ -39,6 +39,9 @@
   .info-panel{background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px;}
   .info-panel h3{font-size:0.92rem; margin:0 0 10px;}
   .info-panel .empty{color:var(--ink-soft); font-size:0.85rem;}
+  .clinical-done{display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:12px; font-size:0.85rem;}
+  .clinical-done label{display:inline-flex; align-items:center; gap:5px; font-weight:600; cursor:pointer;}
+  .clinical-done time{color:var(--ink-soft);}
   pre{background:#F4F1EA; border-radius:8px; padding:10px; font-size:0.78rem; overflow-x:auto; margin:10px 0;}
   .actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;}
   button{font-family:inherit; font-size:0.82rem; font-weight:600; border:none; border-radius:8px; padding:8px 12px; cursor:pointer;}
@@ -464,12 +467,20 @@ function toothMarkup(n){
   const showMissing = t.status === 'missing' && !t.procedures.includes('implant');
   const inner = showMissing ? MISSING_SHAPE : (()=>{const p=shapePaths(t._category, t); return p.root+p.crown;})();
   const isLower = n >= 30;
+  const doneDate = formatCompletionDate(t.clinicalCompletedAt);
+  const doneBadge = doneDate ? `
+    <g${isLower ? ' transform="translate(0,70) scale(1,-1)"' : ''}>
+      <title>Лечение выполнено ${doneDate}</title>
+      <circle cx="27" cy="8" r="6.5" fill="#267362" stroke="#fff" stroke-width="1.5"/>
+      <path d="M24 8l2 2 4-4" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>` : '';
   const svgHtml = `
       <svg viewBox="0 0 34 70" class="tooth-svg${isLower?' flip-v':''}" id="tooth-${n}" data-fdi="${n}" onclick="selectTooth(${n})">
         <g class="tooth-group" id="group-${n}">
           <ellipse class="halo" cx="17" cy="34" rx="16" ry="33" fill="none" stroke="var(--select)" stroke-width="2.5"/>
           <g id="tooth-${n}-root"></g>
           ${inner}
+          ${doneBadge}
         </g>
       </svg>`;
   const numHtml = `<span class="tooth-num" id="num-${n}">${n}</span>`;
@@ -545,6 +556,18 @@ function selectTooth(fdi){
   selectedFdi = Number(fdi);
   applySelectionStyles();
   renderInfoPanel();
+}
+function toggleClinicalDone(fdi, checked){
+  const tooth = TEETH[fdi];
+  if(checked){
+    if(!formatCompletionDate(tooth.clinicalCompletedAt)){
+      tooth.clinicalCompletedAt = new Date().toISOString();
+    }
+  } else {
+    delete tooth.clinicalCompletedAt;
+  }
+  renderAll();
+  document.getElementById('clinical-done-'+fdi)?.focus({preventScroll:true});
 }
 function setStatus(fdi, status){
   TEETH[fdi].status = status;
@@ -876,12 +899,15 @@ function planCatalogMarkup(planKey, cat){
 const DONE_DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric'
 });
+function formatCompletionDate(timestamp){
+  if(typeof timestamp!=='string' || !timestamp) return '';
+  const date = new Date(timestamp);
+  return Number.isFinite(date.getTime()) ? DONE_DATE_FORMAT.format(date) : '';
+}
 function planRowDoneDateMarkup(row){
   if(!row.done) return '';
-  const date = row.completedAt ? new Date(row.completedAt) : null;
-  const dateLabel = date && Number.isFinite(date.getTime())
-    ? `Выполнено ${DONE_DATE_FORMAT.format(date)}`
-    : 'Дата выполнения не записана';
+  const date = formatCompletionDate(row.completedAt);
+  const dateLabel = date ? `Выполнено ${date}` : 'Дата выполнения не записана';
   return `<span class="plan-row-done-date">${dateLabel}</span>`;
 }
 function planGroupMarkup(planKey, g, index, total){
@@ -1042,7 +1068,12 @@ function renderInfoPanel(){
       }).join('')
     : '<li class="empty-inline">не включён ни в один план</li>';
 
+  const doneDate = formatCompletionDate(t.clinicalCompletedAt);
   body.innerHTML = `
+    <div class="clinical-done">
+      <label><input type="checkbox" class="row-done-check" id="clinical-done-${selectedFdi}" ${doneDate?'checked':''} onchange="toggleClinicalDone(${selectedFdi},this.checked)"> Зуб ${selectedFdi} · Лечение выполнено</label>
+      ${doneDate ? `<time datetime="${new Date(t.clinicalCompletedAt).toISOString()}">${doneDate}</time>` : ''}
+    </div>
     <div class="cat-list">${categoriesHtml}</div>
     <div class="tooth-summary">
       <div class="summary-line"><b>Зуб ${t.toothNumber}</b> — ${typeLine}</div>
@@ -1290,6 +1321,7 @@ function loadPatientFile(file){
     try{
       const data = JSON.parse(reader.result);
       loadPlanComments(data.planComments);
+      ALL_TEETH.forEach(n=>{ delete TEETH[n].clinicalCompletedAt; });
       if(data.teeth){
         Object.keys(data.teeth).forEach(k=>{ if(TEETH[k]) Object.assign(TEETH[k], data.teeth[k]); });
       }
