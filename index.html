@@ -96,6 +96,7 @@
 
   .row-done .plan-row-tooth, .row-done .plan-row-name{ text-decoration:line-through; color:var(--ink-soft); }
   .row-done-check{ margin-right:2px; accent-color:#3C8577; }
+  .plan-row-done-date{flex-basis:100%; padding-left:24px; color:var(--ink-soft); font-size:0.72rem;}
 
   .plan-progress{margin-bottom:10px;}
   .plan-progress-bar{height:8px; background:#EFEBE2; border-radius:4px; overflow:hidden;}
@@ -872,6 +873,17 @@ function planCatalogMarkup(planKey, cat){
       <div class="chip-row">${chips}</div>
     </details>`;
 }
+const DONE_DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric'
+});
+function planRowDoneDateMarkup(row){
+  if(!row.done) return '';
+  const date = row.completedAt ? new Date(row.completedAt) : null;
+  const dateLabel = date && Number.isFinite(date.getTime())
+    ? `Выполнено ${DONE_DATE_FORMAT.format(date)}`
+    : 'Дата выполнения не записана';
+  return `<span class="plan-row-done-date">${dateLabel}</span>`;
+}
 function planGroupMarkup(planKey, g, index, total){
   const rows = g.rows.map(r=>{
     const toothCell = r.tooth===null ? '<span class="plan-row-tooth">—</span>' : `<span class="plan-row-tooth">${r.tooth}</span>`;
@@ -886,7 +898,7 @@ function planGroupMarkup(planKey, g, index, total){
     return `<div class="plan-row ${r.done?'row-done':''}">
       <input type="checkbox" class="row-done-check" ${r.done?'checked':''} title="Выполнено" onchange="toggleRowDone('${planKey}','${g.id}',${toothArg},this.checked)">
       ${toothCell}<span class="plan-row-name">${g.label}</span>
-      ${priceInput}${tail}${removeButton}</div>`;
+      ${priceInput}${tail}${removeButton}${planRowDoneDateMarkup(r)}</div>`;
   }).join('');
   const upDisabled = index===0 ? 'disabled' : '';
   const downDisabled = index===total-1 ? 'disabled' : '';
@@ -922,6 +934,8 @@ function moveGroup(planKey, groupId, dir){
 function toggleRowDone(planKey, groupId, tooth, checked){
   const g = PLANS[planKey].find(x=>x.id===groupId);
   const row = g.rows.find(r=>r.tooth===tooth);
+  if(checked && !row.done) row.completedAt = new Date().toISOString();
+  if(!checked) delete row.completedAt;
   row.done = checked;
   renderPlans();
 }
