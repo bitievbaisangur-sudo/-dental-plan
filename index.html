@@ -160,6 +160,7 @@
 .ex-g-sum{white-space:nowrap; text-align:right; font-variant-numeric:tabular-nums;}
 .ex-g-sub{font-size:12.5px; color:#5B6670; margin-top:3px; line-height:1.5;}
 .ex-g-done .ex-g-name{text-decoration:line-through; color:#8A9096;}
+.ex-tooth-done{text-decoration:line-through;}
 .ex-t-row{display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13.5px; padding:4px 0 0 16px; font-variant-numeric:tabular-nums;}
 .ex-t-done .ex-t-name{text-decoration:line-through; color:#8A9096;}
 .ex-total{display:flex; justify-content:space-between; align-items:baseline; margin-top:6px; padding-top:10px; border-top:2px solid #22303C; font-size:16px; font-weight:700;}
@@ -1177,17 +1178,19 @@ function buildPlanBlock(def){
     const sum = g.rows.reduce((s,r)=>s+r.price*(r.qty||1),0);
     const doneCnt = g.rows.filter(r=>r.done).length;
     const allDone = doneCnt===g.rows.length;
-    const teeth = g.rows.filter(r=>r.tooth!==null).map(r=>r.tooth);
+    const teeth = g.rows.filter(r=>r.tooth!==null).map(r=>{
+      const number = esc(r.tooth);
+      return r.done ? `<s class="ex-tooth-done" title="Выполнено">${number}</s>` : number;
+    });
     const qtyRow = g.rows.find(r=>r.qty!==undefined);
-    let sub = [];
-    if(qtyRow) sub.push(`${qtyRow.qty} × ${fmtRub(qtyRow.price)}`);
-    else if(teeth.length){
-      sub.push(`Зубы: ${teeth.join(', ')}`);
-      const same = g.rows.every(r=>r.price===g.rows[0].price);
-      if(same && g.rows.length>1) sub.push(`${g.rows.length} × ${fmtRub(g.rows[0].price)}`);
+    const sub = [];
+    if(teeth.length) sub.push(`Зубы: ${teeth.join(', ')}`);
+    if(qtyRow) sub.push(esc(`${qtyRow.qty} × ${fmtRub(qtyRow.price)}`));
+    else if(teeth.length && g.rows.length>1 && g.rows.every(r=>r.price===g.rows[0].price)){
+      sub.push(`${g.rows.length} × ${fmtRub(g.rows[0].price)}`);
     }
     if(doneCnt>0 && !allDone) sub.push(`выполнено ${doneCnt} из ${g.rows.length}`);
-    const subHtml = sub.length ? `<div class="ex-g-sub">${esc(sub.join(' · '))}</div>` : '';
+    const subHtml = sub.length ? `<div class="ex-g-sub">${sub.join(' · ')}</div>` : '';
     return `<div class="ex-group ${allDone?'ex-g-done':''}">
       <div class="ex-g-row"><span class="ex-g-name">${allDone?'✓ ':''}${idx+1}. ${esc(g.label)}</span><span class="ex-g-sum">${fmtRub(sum)}</span></div>${subHtml}</div>`;
   }).join('');
