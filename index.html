@@ -98,6 +98,11 @@
   body.exporting .plan-odonto, body.exporting .chip-remove, body.exporting .below { display:none !important; }
 
   .row-done .plan-row-tooth, .row-done .plan-row-name{ text-decoration:line-through; color:var(--ink-soft); }
+  .progress-toggle,.ex-progress-mark{display:inline-flex; align-items:center; justify-content:center; border-radius:50%; font:bold 15px/1 Arial,sans-serif; vertical-align:middle;}
+  .progress-toggle{width:24px; height:24px; padding:0; border:1px solid #B6B0A5; background:#fff; color:#746F66; cursor:pointer; flex-shrink:0;}
+  .progress-toggle[aria-pressed="true"],.ex-progress-mark{background:#FFDA46; color:#463500; border:1px solid #BF9400; print-color-adjust:exact; -webkit-print-color-adjust:exact;}
+  .ex-progress-mark{width:15px; height:15px; margin-right:3px; font-size:12px;}
+  .ex-progress-tooth{white-space:nowrap;}
   .row-done-check{ margin-right:2px; accent-color:#3C8577; }
   .plan-row-done-date{flex-basis:100%; padding-left:24px; color:var(--ink-soft); font-size:0.72rem;}
 
@@ -463,22 +468,29 @@ ALL_TEETH.forEach(n=>{
 let selectedFdi = null;
 
 /* ===================== RENDER ===================== */
-function clinicalDoneBadge(tooth, flipVertically=false){
-  const date = formatCompletionDate(tooth.clinicalCompletedAt);
-  if(!date) return '';
+function treatmentBadge(done, inProgress, flipVertically=false, date=''){
+  if(!done && !inProgress) return '';
+  const title = done ? 'Лечение выполнено' + (date ? ' '+date : '') : 'Лечение в процессе';
+  const symbol = done
+    ? '<path d="M24 8l2 2 4-4" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+    : '<path d="M27 4.5v4" stroke="#463500" stroke-width="2" stroke-linecap="round"/><circle cx="27" cy="11.5" r="1" fill="#463500"/>';
   return `
     <g${flipVertically ? ' transform="translate(0,70) scale(1,-1)"' : ''}>
-      <title>Лечение выполнено ${date}</title>
-      <circle cx="27" cy="8" r="6.5" fill="#267362" stroke="#fff" stroke-width="1.5"/>
-      <path d="M24 8l2 2 4-4" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <title>${title}</title>
+      <circle cx="27" cy="8" r="6.5" fill="${done?'#267362':'#FFDA46'}" stroke="#fff" stroke-width="1.5"/>
+      ${symbol}
     </g>`;
+}
+function clinicalBadge(tooth, flipVertically=false){
+  const date = formatCompletionDate(tooth.clinicalCompletedAt);
+  return treatmentBadge(Boolean(date), tooth.clinicalInProgress, flipVertically, date);
 }
 function toothMarkup(n){
   const t = TEETH[n];
   const showMissing = t.status === 'missing' && !t.procedures.includes('implant');
   const inner = showMissing ? MISSING_SHAPE : (()=>{const p=shapePaths(t._category, t); return p.root+p.crown;})();
   const isLower = n >= 30;
-  const doneBadge = clinicalDoneBadge(t, isLower);
+  const doneBadge = clinicalBadge(t, isLower);
   const svgHtml = `
       <svg viewBox="0 0 34 70" class="tooth-svg${isLower?' flip-v':''}" id="tooth-${n}" data-fdi="${n}" onclick="selectTooth(${n})">
         <g class="tooth-group" id="group-${n}">
@@ -562,9 +574,17 @@ function selectTooth(fdi){
   applySelectionStyles();
   renderInfoPanel();
 }
+function toggleClinicalProgress(fdi){
+  const tooth = TEETH[fdi];
+  tooth.clinicalInProgress = !tooth.clinicalInProgress;
+  delete tooth.clinicalCompletedAt;
+  renderAll();
+  document.getElementById('clinical-progress-'+fdi)?.focus({preventScroll:true});
+}
 function toggleClinicalDone(fdi, checked){
   const tooth = TEETH[fdi];
   if(checked){
+    delete tooth.clinicalInProgress;
     if(!formatCompletionDate(tooth.clinicalCompletedAt)){
       tooth.clinicalCompletedAt = new Date().toISOString();
     }
@@ -690,7 +710,7 @@ const PLAN_CATALOG = [
     {code:'veneer', label:'Винир', defaultPrice:28000},
     {code:'veneer_master', label:'Винир (мастер техник)', defaultPrice:40000},
     {code:'temp_crown', label:'Временная коронка прямым методом', defaultPrice:3000},
-    {code:'waxup', label:'Wax up 1 зуба', defaultPrice:2500},
+    {code:'waxup', label:'Wax up 1 зуба', defaultPrice:3500},
     {code:'impression', label:'Слепки 1 челюсти', defaultPrice:1500},
     {code:'bridge', label:'Мост', defaultPrice:30000}
   ]},
@@ -928,6 +948,7 @@ function planGroupMarkup(planKey, g, index, total){
       `<button type="button" class="chip-remove no-print" title="Убрать зуб ${r.tooth} из процедуры" aria-label="Убрать зуб ${r.tooth} из процедуры" onclick="removePlanTooth('${planKey}','${g.id}',${toothArg})">✕</button>`;
     return `<div class="plan-row ${r.done?'row-done':''}">
       <input type="checkbox" class="row-done-check" ${r.done?'checked':''} title="Выполнено" onchange="toggleRowDone('${planKey}','${g.id}',${toothArg},this.checked)">
+      <button type="button" class="progress-toggle" aria-pressed="${Boolean(r.inProgress && !r.done)}" title="В процессе лечения" aria-label="В процессе лечения${r.tooth===null?'':' · зуб '+r.tooth}" onclick="toggleRowProgress('${planKey}','${g.id}',${toothArg})">!</button>
       ${toothCell}<span class="plan-row-name">${g.label}</span>
       ${priceInput}${tail}${removeButton}${planRowDoneDateMarkup(r)}</div>`;
   }).join('');
@@ -962,9 +983,18 @@ function moveGroup(planKey, groupId, dir){
   arr.splice(newIdx,0,item);
   renderPlans();
 }
+function toggleRowProgress(planKey, groupId, tooth){
+  const group = PLANS[planKey].find(g=>g.id===groupId);
+  const row = group.rows.find(r=>r.tooth===tooth);
+  row.inProgress = !row.inProgress;
+  row.done = false;
+  delete row.completedAt;
+  renderPlans();
+}
 function toggleRowDone(planKey, groupId, tooth, checked){
   const g = PLANS[planKey].find(x=>x.id===groupId);
   const row = g.rows.find(r=>r.tooth===tooth);
+  if(checked) delete row.inProgress;
   if(checked && !row.done) row.completedAt = new Date().toISOString();
   if(!checked) delete row.completedAt;
   row.done = checked;
@@ -973,11 +1003,14 @@ function toggleRowDone(planKey, groupId, tooth, checked){
 function planToothSVG(planKey, n){
   const cat = shapeCategory(n);
   const p = shapePaths(cat, {conditions:[],procedures:[],status:'healthy'});
-  let color = null;
-  for(const g of PLANS[planKey]){ if(g.rows.some(r=>r.tooth===n)){ color = g.color; break; } }
+  const groups = PLANS[planKey].filter(g=>g.rows.some(r=>r.tooth===n));
+  const color = groups[0]?.color;
+  const rows = groups.flatMap(g=>g.rows.filter(r=>r.tooth===n));
+  const done = rows.length>0 && rows.every(r=>r.done);
+  const inProgress = rows.some(r=>r.inProgress && !r.done);
   const halo = color ? `<ellipse cx="17" cy="34" rx="16" ry="33" fill="none" stroke="${color}" stroke-width="3"/>` : '';
   const isLower = n >= 30;
-  return `<svg viewBox="0 0 34 70" class="tooth-svg${isLower?' flip-v':''}" onclick="planToothClick('${planKey}',${n})">${p.root}${p.crown}${halo}</svg>`;
+  return `<svg viewBox="0 0 34 70" class="tooth-svg${isLower?' flip-v':''}" onclick="planToothClick('${planKey}',${n})">${p.root}${p.crown}${halo}${treatmentBadge(done, inProgress, isLower)}</svg>`;
 }
 function renderPlanOdontoRow(planKey, nums){
   return nums.map(n=>{
@@ -1076,6 +1109,8 @@ function renderInfoPanel(){
   const doneDate = formatCompletionDate(t.clinicalCompletedAt);
   body.innerHTML = `
     <div class="clinical-done">
+      <button type="button" class="progress-toggle" id="clinical-progress-${selectedFdi}" aria-label="Зуб ${selectedFdi} в процессе лечения" title="В процессе лечения" aria-pressed="${Boolean(t.clinicalInProgress && !doneDate)}" onclick="toggleClinicalProgress(${selectedFdi})">!</button>
+      <span>В процессе</span>
       <label><input type="checkbox" class="row-done-check" id="clinical-done-${selectedFdi}" ${doneDate?'checked':''} onchange="toggleClinicalDone(${selectedFdi},this.checked)"> Зуб ${selectedFdi} · Лечение выполнено</label>
       ${doneDate ? `<time datetime="${new Date(t.clinicalCompletedAt).toISOString()}">${doneDate}</time>` : ''}
     </div>
@@ -1142,7 +1177,7 @@ function buildChartSVG(){
       else { const p = shapePaths(t._category, t); inner = p.root + p.crown; }
       const y = isLower ? yLower : yUpper;
       const body = isLower ? `<g transform="translate(0,70) scale(1,-1)">${inner}</g>` : inner;
-      out += `<g transform="translate(${x},${y})">${body}${clinicalDoneBadge(t)}</g>` + label;
+      out += `<g transform="translate(${x},${y})">${body}${clinicalBadge(t)}</g>` + label;
     });
   }
   drawRow(upper,false); drawRow(lower,true);
@@ -1171,12 +1206,13 @@ function buildDiagSummary(){
 
 // Процедуры, которые в документе выводятся по одному зубу на строку (с ценой каждого зуба)
 const ITEMIZE_CODES = ['caries_superficial','caries_medium','restoration'];
+const PROGRESS_MARK = '<span class="ex-progress-mark" title="В процессе лечения">!</span>';
 function buildPlanBlock(def){
   const groups = PLANS[def.key];
   const rowsHtml = groups.map((g,idx)=>{
     if(ITEMIZE_CODES.includes(g.code) && g.rows.length && g.rows.every(r=>r.tooth!==null)){
       const allDoneI = g.rows.every(r=>r.done);
-      const toothRows = g.rows.map(r=>`<div class="ex-t-row ${r.done?'ex-t-done':''}"><span class="ex-t-name">${r.done?'✓ ':''}Зуб ${r.tooth}</span><span class="ex-g-sum">${fmtRub(r.price*(r.qty||1))}</span></div>`).join('');
+      const toothRows = g.rows.map(r=>`<div class="ex-t-row ${r.done?'ex-t-done':''}"><span class="ex-t-name">${r.done?'✓ ':r.inProgress?PROGRESS_MARK:''}Зуб ${r.tooth}</span><span class="ex-g-sum">${fmtRub(r.price*(r.qty||1))}</span></div>`).join('');
       return `<div class="ex-group ${allDoneI?'ex-g-done':''}"><div class="ex-g-row"><span class="ex-g-name">${idx+1}. ${esc(g.label)}</span></div>${toothRows}</div>`;
     }
     const sum = g.rows.reduce((s,r)=>s+r.price*(r.qty||1),0);
@@ -1184,10 +1220,12 @@ function buildPlanBlock(def){
     const allDone = doneCnt===g.rows.length;
     const teeth = g.rows.filter(r=>r.tooth!==null).map(r=>{
       const number = esc(r.tooth);
-      return r.done ? `<s class="ex-tooth-done" title="Выполнено">${number}</s>` : number;
+      if(r.done) return `<s class="ex-tooth-done" title="Выполнено">${number}</s>`;
+      return r.inProgress ? `<span class="ex-progress-tooth">${PROGRESS_MARK}${number}</span>` : number;
     });
     const qtyRow = g.rows.find(r=>r.qty!==undefined);
     const sub = [];
+    if(g.rows.some(r=>r.tooth===null && r.inProgress && !r.done)) sub.push(PROGRESS_MARK+'В процессе');
     if(teeth.length) sub.push(`Зубы: ${teeth.join(', ')}`);
     if(qtyRow) sub.push(esc(`${qtyRow.qty} × ${fmtRub(qtyRow.price)}`));
     else if(teeth.length && g.rows.length>1 && g.rows.every(r=>r.price===g.rows[0].price)){
@@ -1328,7 +1366,10 @@ function loadPatientFile(file){
     try{
       const data = JSON.parse(reader.result);
       loadPlanComments(data.planComments);
-      ALL_TEETH.forEach(n=>{ delete TEETH[n].clinicalCompletedAt; });
+      ALL_TEETH.forEach(n=>{
+        delete TEETH[n].clinicalCompletedAt;
+        delete TEETH[n].clinicalInProgress;
+      });
       if(data.teeth){
         Object.keys(data.teeth).forEach(k=>{ if(TEETH[k]) Object.assign(TEETH[k], data.teeth[k]); });
       }
