@@ -140,7 +140,7 @@
   .draft-line{margin-top:7px;}
   .draft-fields{display:grid; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr) 100px; gap:7px;}
   .draft-fields input,.draft-fields select{min-width:0; width:100%; padding:8px; border-radius:6px; border:1px solid var(--line); background:white; font-family:inherit; font-size:0.86rem; color:var(--ink);}
-  .draft-fields select:first-child:nth-last-child(2){grid-column:span 2;}
+  .draft-fields.whole-service select{grid-column:span 2;}
   .draft-fields .draft-price{text-align:right;}
   .draft-fields .draft-price:enabled:placeholder-shown{border-color:#ad6527; background:#fff8ed;}
   .draft-fields .draft-price:disabled{background:#f6f5f2; color:#807b74;}
@@ -150,7 +150,7 @@
   @media(max-width:600px){
     .draft-fields{grid-template-columns:minmax(0,1fr) 96px;}
     .draft-fields select{grid-column:span 2;}
-    .draft-fields select:first-child:nth-last-child(2){grid-column:span 1;}
+    .draft-fields.whole-service select{grid-column:span 1;}
     .draft-fields input,.draft-fields select{font-size:16px;}
     #complexDraft header,#complexDraft footer{padding:12px;}
     .draft-body{padding:0 12px 8px;}
@@ -773,6 +773,8 @@ const PLAN_CATALOG = [
     {code:'veneer', label:'Винир', defaultPrice:28000},
     {code:'veneer_master', label:'Винир (мастер техник)', defaultPrice:40000},
     {code:'temp_crown', label:'Временная коронка прямым методом', defaultPrice:3000},
+    {code:'adaptive_prosthesis_4', label:'Временный адаптационный протез на 4 имплантах', defaultPrice:100000, allTeeth:true},
+    {code:'adaptive_prosthesis_6', label:'Временный адаптационный протез на 6 имплантах', defaultPrice:100000, allTeeth:true},
     {code:'waxup', label:'Wax up 1 зуба', defaultPrice:3500},
     {code:'impression', label:'Слепки 1 челюсти', defaultPrice:1500},
     {code:'bridge', label:'Мост', defaultPrice:30000}
@@ -783,6 +785,8 @@ const PLAN_CATALOG = [
     {code:'implant_osstem', label:'Имплантация Osstem', defaultPrice:25000},
     {code:'implant_neodent', label:'Имплантация Neodent', defaultPrice:40000},
     {code:'implant_straumann', label:'Имплантация Straumann', defaultPrice:55000},
+    {code:'all_on_4', label:'All-on-4', defaultPrice:170000, allTeeth:true},
+    {code:'all_on_6', label:'All-on-6', defaultPrice:230000, allTeeth:true},
     {code:'sinus_open', label:'Синус-лифтинг открытый', defaultPrice:40000},
     {code:'sinus_closed', label:'Синус-лифтинг закрытый', defaultPrice:20000},
     {code:'bone_material_05', label:'Костный материал 0.5 г', defaultPrice:8000},
@@ -837,8 +841,8 @@ const DRAFT_STAGES = [
   {title:'Лечение кариеса и реставрации', codes:['caries_superficial','caries_medium','caries_deep','restoration']},
   {title:'Временные коронки', codes:['temp_crown','crown_pmma']},
   {title:'Ортодонтия', codes:['braces_metal','aligners']},
-  {title:'Имплантация', codes:['implant_osstem','implant_neodent','implant_straumann']},
-  {title:'Протезирование', codes:['crown_zro2','crown_zro2_master','veneer','veneer_master','bridge']}
+  {title:'Имплантация', codes:['implant_osstem','implant_neodent','implant_straumann','all_on_4','all_on_6']},
+  {title:'Протезирование', codes:['crown_zro2','crown_zro2_master','veneer','veneer_master','bridge','adaptive_prosthesis_4','adaptive_prosthesis_6']}
 ];
 const draftCatalog = new Map(PLAN_CATALOG.flatMap(cat=>
   cat.items.map(item=>[item.code, {...item, color:cat.color}])
@@ -911,10 +915,10 @@ function draftLine(stage, code='', teeth=[], hint=''){
     `<option value="${key}" ${key===code?'selected':''}>${esc(draftCatalog.get(key).label)}</option>`
   ).join('');
   const whole = stage.codes.every(key=>draftCatalog.get(key).allTeeth);
-  const toothField = whole ? '' : `<input class="draft-teeth" aria-label="Номера зубов" placeholder="Например, 14, 15" value="${teeth.join(', ')}">`;
+  const toothField = whole ? '' : `<input class="draft-teeth" ${item?.allTeeth?'hidden':''} aria-label="Номера зубов" placeholder="Например, 14, 15" value="${teeth.join(', ')}">`;
   return `<div class="draft-line">
     ${hint ? `<div class="draft-hint">${esc(hint)}</div>` : ''}
-    <div class="draft-fields">
+    <div class="draft-fields ${whole || item?.allTeeth?'whole-service':''}">
       <select aria-label="${esc(stage.title)}"><option value="">Не добавлять</option>${options}</select>
       ${toothField}
       <input class="draft-price" type="number" aria-label="Цена за единицу в рублях" min="0" step="1" placeholder="Цена, ₽" value="${item?.defaultPrice ?? ''}" ${item?'':'disabled'}>
@@ -1029,7 +1033,13 @@ draftDialog.addEventListener('click', event=>{
 draftDialog.addEventListener('input', event=>{
   if(event.target.matches('select')){
     const item = draftCatalog.get(event.target.value);
-    const price = event.target.closest('.draft-line').querySelector('.draft-price');
+    const fields = event.target.closest('.draft-fields');
+    const toothField = fields.querySelector('.draft-teeth');
+    if(toothField){
+      toothField.hidden = Boolean(item?.allTeeth);
+      fields.classList.toggle('whole-service', toothField.hidden);
+    }
+    const price = fields.querySelector('.draft-price');
     price.disabled = !item;
     price.value = item?.defaultPrice ?? '';
   }
