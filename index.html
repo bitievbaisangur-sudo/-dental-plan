@@ -124,6 +124,37 @@
   .plan-odonto .tooth-num{font-size:0.5rem;}
   .plan-head{padding:11px 14px; font-family:Georgia,serif; font-size:1rem; text-align:center;}
   .plan-body{padding:12px 14px 14px;}
+  .draft-open{width:100%; margin-bottom:8px; background:#246958; color:white; padding:11px;}
+  #draftSummary{white-space:pre-line; color:var(--ink-soft); font-size:0.78rem; line-height:1.55; margin-bottom:12px;}
+  #draftSummary:empty{display:none;}
+  #complexDraft{width:min(720px,94vw); max-height:90vh; max-height:90dvh; padding:0; border:none; border-radius:14px; color:var(--ink); box-shadow:0 12px 60px #13242e33;}
+  #complexDraft[open]{display:flex; flex-direction:column;}
+  #complexDraft::backdrop{background:#12232e66;}
+  #complexDraft header,#complexDraft footer{padding:16px 20px; background:#faf9f6; flex:none;}
+  #complexDraft h2{font:1.25rem Georgia,serif; margin:0 0 6px;}
+  #complexDraft p,.draft-hint,.draft-message{font-size:0.8rem; color:var(--ink-soft); margin:0; line-height:1.45;}
+  .draft-body{overflow:auto; padding:0 20px 10px; overscroll-behavior:contain;}
+  .draft-body section{padding:12px 0; border-bottom:1px solid var(--line);}
+  .draft-stage,#complexDraft footer{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; font-size:0.89rem;}
+  .draft-add{background:none; color:var(--select); padding:4px;}
+  .draft-line{margin-top:7px;}
+  .draft-fields{display:grid; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr) 100px; gap:7px;}
+  .draft-fields input,.draft-fields select{min-width:0; width:100%; padding:8px; border-radius:6px; border:1px solid var(--line); background:white; font-family:inherit; font-size:0.86rem; color:var(--ink);}
+  .draft-fields select:first-child:nth-last-child(2){grid-column:span 2;}
+  .draft-fields .draft-price{text-align:right;}
+  .draft-fields .draft-price:enabled:placeholder-shown{border-color:#ad6527; background:#fff8ed;}
+  .draft-fields .draft-price:disabled{background:#f6f5f2; color:#807b74;}
+  .draft-message{flex-basis:100%; color:#954428;}
+  .draft-message:empty{display:none;}
+  .draft-apply:disabled{opacity:0.56; cursor:default;}
+  @media(max-width:600px){
+    .draft-fields{grid-template-columns:minmax(0,1fr) 96px;}
+    .draft-fields select{grid-column:span 2;}
+    .draft-fields select:first-child:nth-last-child(2){grid-column:span 1;}
+    .draft-fields input,.draft-fields select{font-size:16px;}
+    #complexDraft header,#complexDraft footer{padding:12px;}
+    .draft-body{padding:0 12px 8px;}
+  }
   .plan-copy-actions{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;}
   .plan-copy-actions .btn-ghost:disabled{opacity:0.45; cursor:default;}
   .plan-groups{margin-top:10px; display:flex; flex-direction:column; gap:10px;}
@@ -181,7 +212,7 @@
 @media print{
   @page{ size: A4 landscape; margin: 10mm; }
   body{ padding:0 !important; background:#fff !important; }
-  .wrap{ display:none !important; }
+  .wrap,#complexDraft{ display:none !important; }
   .export-doc{ display:block !important; width:auto; padding:0; }
   .ex-group, .ex-top{ break-inside:avoid; }
   .ex-plans-wrap{ break-inside:avoid; }
@@ -251,6 +282,18 @@
   <div class="plans-row" id="plansRow"></div>
 </div>
 
+<dialog id="complexDraft" aria-labelledby="draftTitle">
+  <header>
+    <h2 id="draftTitle">Комплексный план по зубной формуле</h2>
+    <p>Проверьте назначения и цены за единицу в рублях. Номера зубов можно менять через запятую. В план попадут только новые позиции.</p>
+  </header>
+  <div class="draft-body"></div>
+  <footer>
+    <div class="draft-message" role="status"></div>
+    <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Отмена</button>
+    <button type="button" class="btn-primary draft-apply" onclick="applyComplexDraft()">Добавить в план</button>
+  </footer>
+</dialog>
 <div class="export-doc" id="exportDoc"></div>
 
 <script>
@@ -551,6 +594,7 @@ function renderAll(){
   applyHiddenStyles();
   renderInfoPanel();
   renderGrandTotal();
+  updateDraftSummary();
   saveLocal();
 }
 
@@ -618,6 +662,7 @@ function toggleHide(fdi){
 function addCondition(fdi, code){
   TEETH[fdi].conditions.push(code);
   renderInfoPanel();
+  updateDraftSummary();
 }
 function addFinancialItem(fdi, item){
   const priced = {
@@ -652,6 +697,7 @@ const CLINICAL_CATEGORIES = [
       {code:'bridge', label:'Мост', kind:'procedure'}
   ]},
   { key:'surgery', label:'Хирургия', color:'#A6472F', items:[
+      {code:'extraction_planned', label:'К удалению', kind:'procedure'},
       {code:'rootOnly', label:'Корень (зуб разрушен)', kind:'condition'},
       {code:'implant', label:'Имплант', kind:'procedure'},
       {code:'missing', label:'Зуб отсутствует', kind:'status'},
@@ -771,6 +817,225 @@ const openPlanCategories = {};
 const armedProcedure = {};   // planKey -> {catKey, code, item, color} | null
 const activeGroupId = {};    // planKey -> group id currently being filled | null
 
+function createPlanGroup(item, color){
+  const id = 'g_' + Math.random().toString(36).slice(2,9);
+  return {id, code:item.code, label:item.label, color, rows:[]};
+}
+function appendPlanRow(planKey, group, tooth, price){
+  group.rows.push({tooth, price});
+  if(tooth===null) return;
+  TEETH[tooth].financialPlanItems.push({
+    procedureId:group.id+'_'+tooth, procedureName:group.label, price,
+    quantity:1, discount:0, total:price, plan:planKey
+  });
+}
+
+// Порядок этапов применяется только к новым позициям комплексного плана.
+const DRAFT_STAGES = [
+  {title:'Профилактика', codes:['hygiene']},
+  {title:'Неотложное лечение и удаление', codes:['endo','endo_multi','endo_repeat','periodontitis_tx','extraction_simple','extraction_complex']},
+  {title:'Лечение кариеса и реставрации', codes:['caries_superficial','caries_medium','caries_deep','restoration']},
+  {title:'Временные коронки', codes:['temp_crown','crown_pmma']},
+  {title:'Ортодонтия', codes:['braces_metal','aligners']},
+  {title:'Имплантация', codes:['implant_osstem','implant_neodent','implant_straumann']},
+  {title:'Протезирование', codes:['crown_zro2','crown_zro2_master','veneer','veneer_master','bridge']}
+];
+const draftCatalog = new Map(PLAN_CATALOG.flatMap(cat=>
+  cat.items.map(item=>[item.code, {...item, color:cat.color}])
+));
+draftCatalog.set('caries_deep', {code:'caries_deep', label:'Кариес — глубокий',
+  color:PLAN_CATALOG.find(cat=>cat.key==='therapy').color, defaultPrice:null});
+
+function draftStage(code){
+  const index = DRAFT_STAGES.findIndex(stage=>stage.codes.includes(code));
+  return index===-1 ? DRAFT_STAGES.length : index;
+}
+function hasComplexItem(code, tooth){
+  return PLANS.complex.some(group=>group.code===code && group.rows.some(row=>row.tooth===tooth));
+}
+function draftSuggestions(){
+  const selections = new Map();
+  const review = [];
+  function suggest(code, tooth){
+    if(hasComplexItem(code, tooth)) return;
+    if(!selections.has(code)) selections.set(code, []);
+    selections.get(code).push(tooth);
+  }
+  suggest('hygiene', null);
+  for(const n of ALL_TEETH){
+    const t = TEETH[n];
+    if(formatCompletionDate(t.clinicalCompletedAt) || t.procedures.includes('implant')) continue;
+    const existing = PLANS.complex.filter(g=>g.rows.some(row=>row.tooth===n));
+    const planned = stage=>existing.some(g=>draftStage(g.code)===stage);
+    if(t.status==='missing'){
+      if(!planned(5)) suggest('missing', n);
+      continue;
+    }
+    const has = code=>t.conditions.includes(code);
+    if(existing.some(g=>g.code==='extraction_simple' || g.code==='extraction_complex')) continue;
+    if(t.procedures.includes('extraction_planned')){
+      suggest('extraction_planned', n);
+      continue;
+    }
+    const urgent = ['rootOnly','pulpitis','periodontitis'].filter(has);
+    const caries = ['caries_superficial','caries_medium','caries_deep'].filter(has);
+    if(urgent.length){
+      if(!planned(1)) suggest(urgent[0], n);
+    } else if(!planned(2)){
+      if(caries.length>1) review.push(n);
+      else if(caries.length) suggest(caries[0], n);
+      else if(has('filling_defect')) suggest('filling_defect', n);
+    }
+    if(has('endo_treated') && !has('rootOnly') && !planned(3) &&
+       !t.procedures.some(code=>code==='crown' || code==='bridge')){
+      suggest('temp_crown', n);
+    }
+  }
+  return {selections, review};
+}
+function updateDraftSummary(){
+  const summary = document.getElementById('draftSummary');
+  if(!summary) return;
+  const {selections, review} = draftSuggestions();
+  const lines = [];
+  for(const [code, teeth] of selections){
+    const label = draftCatalog.get(code)?.label || codeLabel(code);
+    lines.push(teeth[0]===null ? label : label+' · '+teeth.join(', '));
+  }
+  if(review.length) lines.push('Уточнить глубину кариеса · '+review.join(', '));
+  summary.textContent = lines.length ? 'По формуле и шаблону\n'+lines.join('\n') : '';
+}
+function draftLine(stage, code='', teeth=[], hint=''){
+  const item = draftCatalog.get(code);
+  const options = stage.codes.map(key=>
+    `<option value="${key}" ${key===code?'selected':''}>${esc(draftCatalog.get(key).label)}</option>`
+  ).join('');
+  const whole = stage.codes.every(key=>draftCatalog.get(key).allTeeth);
+  const toothField = whole ? '' : `<input class="draft-teeth" aria-label="Номера зубов" placeholder="Например, 14, 15" value="${teeth.join(', ')}">`;
+  return `<div class="draft-line">
+    ${hint ? `<div class="draft-hint">${esc(hint)}</div>` : ''}
+    <div class="draft-fields">
+      <select aria-label="${esc(stage.title)}"><option value="">Не добавлять</option>${options}</select>
+      ${toothField}
+      <input class="draft-price" type="number" aria-label="Цена за единицу в рублях" min="0" step="1" placeholder="Цена, ₽" value="${item?.defaultPrice ?? ''}" ${item?'':'disabled'}>
+    </div>
+  </div>`;
+}
+function openComplexDraft(){
+  const dialog = document.getElementById('complexDraft');
+  const {selections, review} = draftSuggestions();
+  const optional = {extraction_planned:1, rootOnly:1, pulpitis:1, periodontitis:1, filling_defect:2, missing:5};
+  const sections = DRAFT_STAGES.map((stage, index)=>{
+    const rows = [];
+    for(const code of stage.codes){
+      if(selections.has(code)) rows.push(draftLine(stage, code, selections.get(code)));
+    }
+    for(const [code, target] of Object.entries(optional)){
+      if(target===index && selections.has(code)){
+        if(code==='extraction_planned'){
+          const extraction = {...stage, codes:['extraction_simple','extraction_complex']};
+          rows.push(draftLine(extraction, '', selections.get(code), 'К удалению · выберите вид удаления'));
+        } else {
+          rows.push(draftLine(stage, '', selections.get(code), codeLabel(code)+' · выберите назначение при необходимости'));
+        }
+      }
+    }
+    if(index===2 && review.length) rows.push(draftLine(stage, '', review, 'Отмечено несколько видов кариеса. Уточните назначение.'));
+    if(index===0 && !rows.length) return '';
+    if(!rows.length) rows.push(draftLine(stage));
+    const add = stage.codes.every(code=>draftCatalog.get(code).allTeeth) ? '' :
+      `<button type="button" class="draft-add" data-stage="${index}">+ Добавить строку</button>`;
+    return `<section><div class="draft-stage"><strong>${stage.title}</strong>${add}</div>${rows.join('')}</section>`;
+  });
+  dialog.querySelector('.draft-body').innerHTML = sections.join('');
+  dialog.querySelector('.draft-body').scrollTop = 0;
+  refreshDraft();
+  dialog.showModal();
+}
+function readDraft(){
+  const additions = [];
+  const seen = new Set();
+  const errors = [];
+  let duplicates = 0;
+  for(const line of document.querySelectorAll('#complexDraft .draft-line')){
+    const code = line.querySelector('select').value;
+    if(!code) continue;
+    const item = draftCatalog.get(code);
+    const price = line.querySelector('.draft-price').valueAsNumber;
+    if(!Number.isSafeInteger(price) || price<0){
+      errors.push('Укажите цену в рублях для «'+item.label+'».');
+      continue;
+    }
+    let teeth = [null];
+    if(!item.allTeeth){
+      const input = line.querySelector('.draft-teeth').value.trim();
+      teeth = input.split(/[,;\s]+/).map(s=>/^\d\.?\d$/.test(s) ? Number(s.replace('.', '')) : NaN);
+      if(teeth.some(n=>!ALL_TEETH.includes(n))){
+        errors.push('Проверьте номера зубов для «'+item.label+'».');
+        continue;
+      }
+    }
+    for(const tooth of teeth){
+      const key = code+'_'+tooth;
+      if(seen.has(key) || hasComplexItem(code, tooth)){
+        duplicates++;
+        continue;
+      }
+      seen.add(key);
+      additions.push({item, tooth, price});
+    }
+  }
+  return {additions, errors, duplicates};
+}
+function refreshDraft(){
+  const dialog = document.getElementById('complexDraft');
+  const {additions, errors, duplicates} = readDraft();
+  const total = additions.reduce((sum, row)=>sum+row.price, 0);
+  const message = errors[0] || (duplicates ? 'Совпадений пропущено: '+duplicates : '');
+  dialog.querySelector('.draft-message').textContent = message;
+  const apply = dialog.querySelector('.draft-apply');
+  apply.disabled = errors.length>0 || !additions.length;
+  apply.textContent = errors.length ? 'Проверьте данные' : additions.length ? 'Добавить на '+fmtRub(total) : 'Нет новых позиций';
+}
+function applyComplexDraft(){
+  const {additions, errors} = readDraft();
+  if(errors.length || !additions.length) return;
+  for(const {item, tooth, price} of additions){
+    let group = PLANS.complex.find(g=>g.code===item.code);
+    if(!group){
+      group = createPlanGroup(item, item.color);
+      const next = PLANS.complex.findIndex(g=>draftStage(g.code)>draftStage(item.code));
+      if(next<0) PLANS.complex.push(group);
+      else PLANS.complex.splice(next, 0, group);
+    }
+    appendPlanRow('complex', group, tooth, price);
+  }
+  activeGroupId.complex = null;
+  armedProcedure.complex = null;
+  document.getElementById('complexDraft').close();
+  renderPlans();
+  renderGrandTotal();
+  renderInfoPanel();
+  document.getElementById('complexGroups').scrollIntoView({block:'start'});
+}
+const draftDialog = document.getElementById('complexDraft');
+draftDialog.addEventListener('click', event=>{
+  const button = event.target.closest('.draft-add');
+  if(!button) return;
+  const section = button.closest('section');
+  section.insertAdjacentHTML('beforeend', draftLine(DRAFT_STAGES[button.dataset.stage]));
+  section.lastElementChild.querySelector('select').focus();
+});
+draftDialog.addEventListener('input', event=>{
+  if(event.target.matches('select')){
+    const item = draftCatalog.get(event.target.value);
+    const price = event.target.closest('.draft-line').querySelector('.draft-price');
+    price.disabled = !item;
+    price.value = item?.defaultPrice ?? '';
+  }
+  refreshDraft();
+});
+
 function armProcedure(planKey, catKey, code){
   const cat = PLAN_CATALOG.find(c=>c.key===catKey);
   const item = cat.items.find(i=>i.code===code);
@@ -787,8 +1052,9 @@ function armProcedure(planKey, catKey, code){
   }
   if(item.allTeeth){
     if(!PLANS[planKey].some(g=>g.code===item.code)){
-      const gid = 'g_' + Math.random().toString(36).slice(2,9);
-      PLANS[planKey].push({id:gid, code:item.code, label:item.label, color:cat.color, rows:[{tooth:null, price:item.defaultPrice}]});
+      const group = createPlanGroup(item, cat.color);
+      appendPlanRow(planKey, group, null, item.defaultPrice);
+      PLANS[planKey].push(group);
     }
     renderPlans();
     return;
@@ -805,8 +1071,8 @@ function planToothClick(planKey, tooth){
   let gid = activeGroupId[planKey];
   let group = gid ? PLANS[planKey].find(g=>g.id===gid) : null;
   if(!group){
-    gid = 'g_' + Math.random().toString(36).slice(2,9);
-    group = {id:gid, code:armed.code, label:armed.item.label, color:armed.color, rows:[]};
+    group = createPlanGroup(armed.item, armed.color);
+    gid = group.id;
     PLANS[planKey].push(group);
     activeGroupId[planKey] = gid;
   }
@@ -815,11 +1081,7 @@ function planToothClick(planKey, tooth){
     removePlanTooth(planKey, gid, tooth);
     return;
   }
-  group.rows.push({tooth, price:armed.item.defaultPrice});
-  TEETH[tooth].financialPlanItems.push({
-    procedureId: gid+'_'+tooth, procedureName:armed.item.label, price:armed.item.defaultPrice,
-    quantity:1, discount:0, total:armed.item.defaultPrice, plan:planKey
-  });
+  appendPlanRow(planKey, group, tooth, armed.item.defaultPrice);
   renderPlans();
   if(selectedTeeth.size) renderInfoPanel();
 }
@@ -1060,6 +1322,8 @@ function renderPlanBox(def){
   const armedHint = armed ? `<div class="armed-hint" style="color:${armed.color}">Выбрано: ${armed.item.label} — кликайте по зубам на схеме</div>` : '';
   const copyDisabled = PLANS.complex.length ? '' : 'disabled';
   const copyActions = def.key==='complex' ? `
+    <button type="button" class="draft-open no-print" onclick="openComplexDraft()">Собрать по формуле</button>
+    <div id="draftSummary" class="no-print"></div>
     <div class="plan-copy-actions no-print">
       <button type="button" class="btn-ghost" ${copyDisabled} onclick="copyComplexPlan('local')">Скопировать в локальный</button>
       <button type="button" class="btn-ghost" ${copyDisabled} onclick="copyComplexPlan('alternative')">Скопировать в альтернативный</button>
@@ -1079,7 +1343,7 @@ function renderPlanBox(def){
         <div class="cat-list">${catalogHtml}</div>
         ${armedHint}
         ${planOdontoMarkup(def.key)}
-        <div class="plan-groups">${groupsHtml}</div>
+        <div class="plan-groups" ${def.key==='complex'?'id="complexGroups"':''}>${groupsHtml}</div>
         <div class="plan-total"><span>Итого${planDoneSum(def.key) ? ' (осталось)' : ''}</span><span id="total-${def.key}">${planRemaining(def.key).toLocaleString('ru-RU')} ₽</span></div>
         ${planDoneSum(def.key) ? `<div class="plan-total-sub">Всего по плану: ${planTotal(def.key).toLocaleString('ru-RU')} ₽ · выполнено: ${planDoneSum(def.key).toLocaleString('ru-RU')} ₽</div>` : ''}
         <label class="plan-comment">Комментарий к плану
@@ -1091,6 +1355,7 @@ ${esc(PLAN_COMMENTS[def.key])}</textarea>
 }
 function renderPlans(){
   document.getElementById('plansRow').innerHTML = PLAN_DEFS.map(renderPlanBox).join('');
+  updateDraftSummary();
   saveLocal();
 }
 
@@ -1233,7 +1498,7 @@ function buildDiagSummary(){
 }
 
 // Процедуры, которые в документе выводятся по одному зубу на строку (с ценой каждого зуба)
-const ITEMIZE_CODES = ['caries_superficial','caries_medium','restoration'];
+const ITEMIZE_CODES = ['caries_superficial','caries_medium','caries_deep','restoration'];
 const PROGRESS_MARK = '<span class="ex-progress-mark" title="В процессе лечения">!</span>';
 function buildPlanBlock(def){
   const groups = PLANS[def.key];
