@@ -781,10 +781,10 @@ const PLAN_CATALOG = [
     {code:'veneer', label:'Винир', defaultPrice:28000},
     {code:'veneer_master', label:'Винир (мастер техник)', defaultPrice:40000},
     {code:'temp_crown', label:'Временная коронка прямым методом', defaultPrice:3000},
-    {code:'adaptive_prosthesis_4', label:'Временный адаптационный протез на 4 имплантах', defaultPrice:100000, allTeeth:true},
-    {code:'adaptive_prosthesis_6', label:'Временный адаптационный протез на 6 имплантах', defaultPrice:100000, allTeeth:true},
-    {code:'permanent_composite', label:'Постоянный керамокомпозитный протез на титановой балке', defaultPrice:270000, minPrice:1, allTeeth:true},
-    {code:'permanent_zirconia', label:'Постоянный циркониевый протез', defaultPrice:370000, allTeeth:true},
+    {code:'adaptive_prosthesis_4', label:'Временный адаптационный протез на 4 имплантах', defaultPrice:100000, allTeeth:true, perArch:true},
+    {code:'adaptive_prosthesis_6', label:'Временный адаптационный протез на 6 имплантах', defaultPrice:100000, allTeeth:true, perArch:true},
+    {code:'permanent_composite', label:'Постоянный керамокомпозитный протез на титановой балке', defaultPrice:270000, minPrice:1, allTeeth:true, perArch:true},
+    {code:'permanent_zirconia', label:'Постоянный циркониевый протез', defaultPrice:370000, allTeeth:true, perArch:true},
     {code:'waxup', label:'Wax up 1 зуба', defaultPrice:3500},
     {code:'impression', label:'Слепки 1 челюсти', defaultPrice:1500},
     {code:'bridge', label:'Мост', defaultPrice:30000}
@@ -1100,7 +1100,9 @@ draftDialog.addEventListener('input', event=>{
   refreshDraft();
 });
 
-function chooseSurgeryArch(planKey, item, color){
+function choosePlanArch(planKey, code){
+  const item = draftCatalog.get(code);
+  if(!item?.perArch) return;
   const dialog = document.getElementById('archDialog');
   const existing = PLANS[planKey].filter(group=>group.code===item.code);
   const legacy = existing.find(group=>!group.arch);
@@ -1114,7 +1116,7 @@ function chooseSurgeryArch(planKey, item, color){
   const both = !legacy && available.length===2;
   dialog.innerHTML = `
     <h2 id="archTitle">${item.label}</h2>
-    <p>${legacy?'Укажите челюсть для уже добавленной операции. Цена и статус сохранятся.':fmtRub(item.defaultPrice)+' за одну челюсть'}</p>
+    <p>${legacy?'Укажите челюсть для этой позиции в плане. Цена и статус сохранятся.':fmtRub(item.defaultPrice)+' за одну челюсть'}</p>
     ${buttons}
     ${both ? `<button type="button" class="btn-primary" data-arch="both">Обе челюсти · ${fmtRub(2*item.defaultPrice)}</button>` : ''}
     <button type="button" onclick="this.closest('dialog').close()">Закрыть</button>`;
@@ -1126,13 +1128,13 @@ function chooseSurgeryArch(planKey, item, color){
         legacy.arch = choice;
       } else {
         for(const arch of choice==='both' ? arches : [choice]){
-          const group = createPlanGroup(item, color, arch);
+          const group = createPlanGroup(item, item.color, arch);
           appendPlanRow(planKey, group, null, item.defaultPrice);
           PLANS[planKey].push(group);
         }
       }
       renderPlans();
-      if(legacy && existing.length===1) chooseSurgeryArch(planKey, item, color);
+      if(legacy && existing.length===1) choosePlanArch(planKey, code);
     };
   });
   dialog.showModal();
@@ -1142,7 +1144,7 @@ function armProcedure(planKey, catKey, code){
   const cat = PLAN_CATALOG.find(c=>c.key===catKey);
   const item = cat.items.find(i=>i.code===code);
   if(item.perArch){
-    chooseSurgeryArch(planKey, item, cat.color);
+    choosePlanArch(planKey, code);
     return;
   }
   if(item.askQty){
@@ -1348,7 +1350,7 @@ function planGroupMarkup(planKey, g, index, total){
           <button type="button" class="chip-remove" title="Удалить всю процедуру" aria-label="Удалить всю процедуру" onclick="removePlanGroup('${planKey}','${g.id}')">✕</button>
         </span>
       </div>
-      ${draftCatalog.get(g.code)?.perArch && !g.arch ? `<button type="button" class="btn-ghost" onclick="armProcedure('${planKey}','surgery','${g.code}')">Указать челюсть</button>` : ''}
+      ${draftCatalog.get(g.code)?.perArch && !g.arch ? `<button type="button" class="btn-ghost" onclick="choosePlanArch('${planKey}','${g.code}')">Указать челюсть</button>` : ''}
       ${rows}
     </div>`;
 }
