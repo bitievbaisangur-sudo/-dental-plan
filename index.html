@@ -124,6 +124,12 @@
   .plan-odonto .tooth-num{font-size:0.5rem;}
   .plan-head{padding:11px 14px; font-family:Georgia,serif; font-size:1rem; text-align:center;}
   .plan-body{padding:12px 14px 14px;}
+  #archDialog{width:min(360px,92vw); border:none; border-radius:12px; color:var(--ink); padding:20px;}
+  #archDialog::backdrop{background:#12232e66;}
+  #archDialog h2{margin:0 0 8px; font-size:1.1rem;}
+  #archDialog p{margin:0 0 12px; line-height:1.45; font-size:0.87rem;}
+  #archDialog button{width:100%; margin-top:6px; padding:11px;}
+  #archDialog button:disabled{opacity:0.55; cursor:default;}
   .draft-open{width:100%; margin-bottom:8px; background:#246958; color:white; padding:11px;}
   #draftSummary{white-space:pre-line; color:var(--ink-soft); font-size:0.78rem; line-height:1.55; margin-bottom:12px;}
   #draftSummary:empty{display:none;}
@@ -150,6 +156,7 @@
   @media(max-width:600px){
     .draft-fields{grid-template-columns:minmax(0,1fr) 96px;}
     .draft-fields select{grid-column:span 2;}
+    .draft-fields .draft-arch{grid-column:span 1;}
     .draft-fields.whole-service select{grid-column:span 1;}
     .draft-fields input,.draft-fields select{font-size:16px;}
     #complexDraft header,#complexDraft footer{padding:12px;}
@@ -282,6 +289,7 @@
   <div class="plans-row" id="plansRow"></div>
 </div>
 
+<dialog id="archDialog" aria-labelledby="archTitle"></dialog>
 <dialog id="complexDraft" aria-labelledby="draftTitle">
   <header>
     <h2 id="draftTitle">Комплексный план по зубной формуле</h2>
@@ -787,8 +795,8 @@ const PLAN_CATALOG = [
     {code:'implant_osstem', label:'Имплантация Osstem', defaultPrice:25000},
     {code:'implant_neodent', label:'Имплантация Neodent', defaultPrice:40000},
     {code:'implant_straumann', label:'Имплантация Straumann', defaultPrice:55000},
-    {code:'all_on_4', label:'All-on-4', defaultPrice:170000, allTeeth:true},
-    {code:'all_on_6', label:'All-on-6', defaultPrice:230000, allTeeth:true},
+    {code:'all_on_4', label:'All-on-4', defaultPrice:170000, allTeeth:true, perArch:true},
+    {code:'all_on_6', label:'All-on-6', defaultPrice:230000, allTeeth:true, perArch:true},
     {code:'sinus_open', label:'Синус-лифтинг открытый', defaultPrice:40000},
     {code:'sinus_closed', label:'Синус-лифтинг закрытый', defaultPrice:20000},
     {code:'bone_material_05', label:'Костный материал 0.5 г', defaultPrice:8000},
@@ -820,12 +828,21 @@ function loadPlanComments(comments){
   }
 }
 const openPlanCategories = {};
+document.getElementById('plansRow').addEventListener('toggle', ({target})=>{
+  const key = target.dataset.planCategory;
+  if(key) openPlanCategories[key] = target.open;
+}, true);
 const armedProcedure = {};   // planKey -> {catKey, code, item, color} | null
 const activeGroupId = {};    // planKey -> group id currently being filled | null
 
-function createPlanGroup(item, color){
+function createPlanGroup(item, color, arch){
   const id = 'g_' + Math.random().toString(36).slice(2,9);
-  return {id, code:item.code, label:item.label, color, rows:[]};
+  const group = {id, code:item.code, label:item.label, color, rows:[]};
+  if(arch) group.arch = arch;
+  return group;
+}
+function planGroupLabel(group){
+  return group.arch ? group.label+' · '+ARCH_LABELS[group.arch] : group.label;
 }
 function appendPlanRow(planKey, group, tooth, price){
   group.rows.push({tooth, price});
@@ -917,12 +934,19 @@ function draftLine(stage, code='', teeth=[], hint=''){
     `<option value="${key}" ${key===code?'selected':''}>${esc(draftCatalog.get(key).label)}</option>`
   ).join('');
   const whole = stage.codes.every(key=>draftCatalog.get(key).allTeeth);
+  const archField = stage.codes.some(key=>draftCatalog.get(key).perArch) ? `
+    <select class="draft-arch" aria-label="Челюсть" hidden>
+      <option value="">Выберите челюсть</option>
+      <option value="upper">Верхняя челюсть</option>
+      <option value="lower">Нижняя челюсть</option>
+      <option value="both">Обе челюсти</option>
+    </select>` : '';
   const toothField = whole ? '' : `<input class="draft-teeth" ${item?.allTeeth?'hidden':''} aria-label="Номера зубов" placeholder="Например, 14, 15" value="${teeth.join(', ')}">`;
   return `<div class="draft-line">
     ${hint ? `<div class="draft-hint">${esc(hint)}</div>` : ''}
     <div class="draft-fields ${whole || item?.allTeeth?'whole-service':''}">
       <select aria-label="${esc(stage.title)}"><option value="">Не добавлять</option>${options}</select>
-      ${toothField}
+      ${toothField}${archField}
       <input class="draft-price" type="number" aria-label="Цена за единицу в рублях" min="0" step="1" placeholder="Цена, ₽" value="${item?.defaultPrice ?? ''}" ${item?'':'disabled'}>
     </div>
   </div>`;
@@ -972,6 +996,28 @@ function readDraft(){
       errors.push('Укажите цену в рублях для «'+item.label+'».');
       continue;
     }
+    if(item.perArch){
+      const choice = line.querySelector('.draft-arch').value;
+      if(!choice){
+        errors.push('Выберите челюсть для '+item.label+'. Цена указана за одну челюсть.');
+        continue;
+      }
+      const existing = PLANS.complex.filter(group=>group.code===code);
+      if(existing.some(group=>!group.arch)){
+        errors.push('Укажите челюсть в ранее добавленной строке '+item.label+' в комплексном плане.');
+        continue;
+      }
+      for(const arch of choice==='both' ? ['upper','lower'] : [choice]){
+        const key = code+'_'+arch;
+        if(seen.has(key) || existing.some(group=>group.arch===arch)){
+          duplicates++;
+          continue;
+        }
+        seen.add(key);
+        additions.push({item, tooth:null, price, arch});
+      }
+      continue;
+    }
     let teeth = [null];
     if(!item.allTeeth){
       const input = line.querySelector('.draft-teeth').value.trim();
@@ -1006,10 +1052,10 @@ function refreshDraft(){
 function applyComplexDraft(){
   const {additions, errors} = readDraft();
   if(errors.length || !additions.length) return;
-  for(const {item, tooth, price} of additions){
-    let group = PLANS.complex.find(g=>g.code===item.code);
+  for(const {item, tooth, price, arch} of additions){
+    let group = PLANS.complex.find(g=>g.code===item.code && g.arch===arch);
     if(!group){
-      group = createPlanGroup(item, item.color);
+      group = createPlanGroup(item, item.color, arch);
       const next = PLANS.complex.findIndex(g=>draftStage(g.code)>draftStage(item.code));
       if(next<0) PLANS.complex.push(group);
       else PLANS.complex.splice(next, 0, group);
@@ -1033,13 +1079,18 @@ draftDialog.addEventListener('click', event=>{
   section.lastElementChild.querySelector('select').focus();
 });
 draftDialog.addEventListener('input', event=>{
-  if(event.target.matches('select')){
+  if(event.target.matches('select:not(.draft-arch)')){
     const item = draftCatalog.get(event.target.value);
     const fields = event.target.closest('.draft-fields');
     const toothField = fields.querySelector('.draft-teeth');
     if(toothField){
       toothField.hidden = Boolean(item?.allTeeth);
-      fields.classList.toggle('whole-service', toothField.hidden);
+      fields.classList.toggle('whole-service', toothField.hidden && !item?.perArch);
+    }
+    const archField = fields.querySelector('.draft-arch');
+    if(archField){
+      archField.hidden = !item?.perArch;
+      if(archField.hidden) archField.value = '';
     }
     const price = fields.querySelector('.draft-price');
     price.disabled = !item;
@@ -1049,9 +1100,51 @@ draftDialog.addEventListener('input', event=>{
   refreshDraft();
 });
 
+function chooseSurgeryArch(planKey, item, color){
+  const dialog = document.getElementById('archDialog');
+  const existing = PLANS[planKey].filter(group=>group.code===item.code);
+  const legacy = existing.find(group=>!group.arch);
+  const arches = ['upper','lower'];
+  const available = arches.filter(arch=>!existing.some(group=>group.arch===arch));
+  const buttons = arches.map(arch=>{
+    const added = !available.includes(arch);
+    const label = arch==='upper' ? 'Верхняя челюсть' : 'Нижняя челюсть';
+    return `<button type="button" class="btn-ghost" data-arch="${arch}" ${added?'disabled':''}>${label}${added?' · уже в плане':''}</button>`;
+  }).join('');
+  const both = !legacy && available.length===2;
+  dialog.innerHTML = `
+    <h2 id="archTitle">${item.label}</h2>
+    <p>${legacy?'Укажите челюсть для уже добавленной операции. Цена и статус сохранятся.':fmtRub(item.defaultPrice)+' за одну челюсть'}</p>
+    ${buttons}
+    ${both ? `<button type="button" class="btn-primary" data-arch="both">Обе челюсти · ${fmtRub(2*item.defaultPrice)}</button>` : ''}
+    <button type="button" onclick="this.closest('dialog').close()">Закрыть</button>`;
+  dialog.querySelectorAll('[data-arch]').forEach(button=>{
+    button.onclick = ()=>{
+      const choice = button.dataset.arch;
+      dialog.close();
+      if(legacy){
+        legacy.arch = choice;
+      } else {
+        for(const arch of choice==='both' ? arches : [choice]){
+          const group = createPlanGroup(item, color, arch);
+          appendPlanRow(planKey, group, null, item.defaultPrice);
+          PLANS[planKey].push(group);
+        }
+      }
+      renderPlans();
+      if(legacy && existing.length===1) chooseSurgeryArch(planKey, item, color);
+    };
+  });
+  dialog.showModal();
+}
+
 function armProcedure(planKey, catKey, code){
   const cat = PLAN_CATALOG.find(c=>c.key===catKey);
   const item = cat.items.find(i=>i.code===code);
+  if(item.perArch){
+    chooseSurgeryArch(planKey, item, cat.color);
+    return;
+  }
   if(item.askQty){
     customPrompt(`Сколько раз (примерное количество) — «${item.label}»?`, '24', (qtyStr)=>{
       if(qtyStr===null) return;
@@ -1207,7 +1300,7 @@ function planCatalogMarkup(planKey, cat){
   const key = planKey+'_'+cat.key;
   const openAttr = openPlanCategories[key] ? 'open' : '';
   return `
-    <details class="cat-accordion" style="--cat-color:${cat.color}" ${openAttr} ontoggle="openPlanCategories['${key}']=this.open">
+    <details class="cat-accordion" style="--cat-color:${cat.color}" ${openAttr} data-plan-category="${key}">
       <summary>${cat.label}</summary>
       <div class="chip-row">${chips}</div>
     </details>`;
@@ -1240,7 +1333,7 @@ function planGroupMarkup(planKey, g, index, total){
     return `<div class="plan-row ${r.done?'row-done':''}">
       <input type="checkbox" class="row-done-check" ${r.done?'checked':''} title="Выполнено" onchange="toggleRowDone('${planKey}','${g.id}',${toothArg},this.checked)">
       <button type="button" class="progress-toggle" aria-pressed="${Boolean(r.inProgress && !r.done)}" title="В процессе лечения" aria-label="В процессе лечения${r.tooth===null?'':' · зуб '+r.tooth}" onclick="toggleRowProgress('${planKey}','${g.id}',${toothArg})">!</button>
-      ${toothCell}<span class="plan-row-name">${g.label}</span>
+      ${toothCell}<span class="plan-row-name">${esc(g.arch ? ARCH_LABELS[g.arch] : g.label)}</span>
       ${priceInput}${tail}${removeButton}${planRowDoneDateMarkup(r)}</div>`;
   }).join('');
   const upDisabled = index===0 ? 'disabled' : '';
@@ -1255,6 +1348,7 @@ function planGroupMarkup(planKey, g, index, total){
           <button type="button" class="chip-remove" title="Удалить всю процедуру" aria-label="Удалить всю процедуру" onclick="removePlanGroup('${planKey}','${g.id}')">✕</button>
         </span>
       </div>
+      ${draftCatalog.get(g.code)?.perArch && !g.arch ? `<button type="button" class="btn-ghost" onclick="armProcedure('${planKey}','surgery','${g.code}')">Указать челюсть</button>` : ''}
       ${rows}
     </div>`;
 }
@@ -1539,7 +1633,7 @@ function buildPlanBlock(def){
     if(doneCnt>0 && !allDone) sub.push(`выполнено ${doneCnt} из ${g.rows.length}`);
     const subHtml = sub.length ? `<div class="ex-g-sub">${sub.join(' · ')}</div>` : '';
     return `<div class="ex-group ${allDone?'ex-g-done':''}">
-      <div class="ex-g-row"><span class="ex-g-name">${allDone?'✓ ':''}${idx+1}. ${esc(g.label)}</span><span class="ex-g-sum">${fmtRub(sum)}</span></div>${subHtml}</div>`;
+      <div class="ex-g-row"><span class="ex-g-name">${allDone?'✓ ':''}${idx+1}. ${esc(planGroupLabel(g))}</span><span class="ex-g-sum">${fmtRub(sum)}</span></div>${subHtml}</div>`;
   }).join('');
   const total = planTotal(def.key), done = planDoneSum(def.key);
   const doneHtml = done>0 ? `<div class="ex-total-sub">Выполнено: ${fmtRub(done)} · Осталось: ${fmtRub(total-done)}</div>` : '';
