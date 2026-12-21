@@ -775,7 +775,7 @@ const PLAN_CATALOG = [
     {code:'temp_crown', label:'Временная коронка прямым методом', defaultPrice:3000},
     {code:'adaptive_prosthesis_4', label:'Временный адаптационный протез на 4 имплантах', defaultPrice:100000, allTeeth:true},
     {code:'adaptive_prosthesis_6', label:'Временный адаптационный протез на 6 имплантах', defaultPrice:100000, allTeeth:true},
-    {code:'permanent_composite', label:'Постоянный керамокомпозитный протез на титановой балке', defaultPrice:null, minPrice:1, allTeeth:true},
+    {code:'permanent_composite', label:'Постоянный керамокомпозитный протез на титановой балке', defaultPrice:270000, minPrice:1, allTeeth:true},
     {code:'permanent_zirconia', label:'Постоянный циркониевый протез', defaultPrice:370000, allTeeth:true},
     {code:'waxup', label:'Wax up 1 зуба', defaultPrice:3500},
     {code:'impression', label:'Слепки 1 челюсти', defaultPrice:1500},
@@ -1065,26 +1065,10 @@ function armProcedure(planKey, catKey, code){
   }
   if(item.allTeeth){
     if(PLANS[planKey].some(g=>g.code===item.code)) return;
-    function addService(price){
-      const group = createPlanGroup(item, cat.color);
-      appendPlanRow(planKey, group, null, price);
-      PLANS[planKey].push(group);
-      renderPlans();
-    }
-    if(item.defaultPrice===null){
-      customPrompt(`«${item.label}». Укажите стоимость в рублях`, '', value=>{
-        if(value===null) return;
-        const digits = value.replace(/\s/g, '');
-        const price = Number(digits);
-        if(!/^\d+$/.test(digits) || !Number.isSafeInteger(price) || price<1){
-          customAlert('Укажите цену целым числом больше нуля. Позиция не добавлена.');
-          return;
-        }
-        addService(price);
-      });
-    } else {
-      addService(item.defaultPrice);
-    }
+    const group = createPlanGroup(item, cat.color);
+    appendPlanRow(planKey, group, null, item.defaultPrice);
+    PLANS[planKey].push(group);
+    renderPlans();
     return;
   }
   const cur = armedProcedure[planKey];
