@@ -775,6 +775,8 @@ const PLAN_CATALOG = [
     {code:'temp_crown', label:'Временная коронка прямым методом', defaultPrice:3000},
     {code:'adaptive_prosthesis_4', label:'Временный адаптационный протез на 4 имплантах', defaultPrice:100000, allTeeth:true},
     {code:'adaptive_prosthesis_6', label:'Временный адаптационный протез на 6 имплантах', defaultPrice:100000, allTeeth:true},
+    {code:'permanent_composite', label:'Постоянный керамокомпозитный протез на титановой балке', defaultPrice:null, minPrice:1, allTeeth:true},
+    {code:'permanent_zirconia', label:'Постоянный циркониевый протез', defaultPrice:370000, allTeeth:true},
     {code:'waxup', label:'Wax up 1 зуба', defaultPrice:3500},
     {code:'impression', label:'Слепки 1 челюсти', defaultPrice:1500},
     {code:'bridge', label:'Мост', defaultPrice:30000}
@@ -842,7 +844,7 @@ const DRAFT_STAGES = [
   {title:'Временные коронки', codes:['temp_crown','crown_pmma']},
   {title:'Ортодонтия', codes:['braces_metal','aligners']},
   {title:'Имплантация', codes:['implant_osstem','implant_neodent','implant_straumann','all_on_4','all_on_6']},
-  {title:'Протезирование', codes:['crown_zro2','crown_zro2_master','veneer','veneer_master','bridge','adaptive_prosthesis_4','adaptive_prosthesis_6']}
+  {title:'Протезирование', codes:['crown_zro2','crown_zro2_master','veneer','veneer_master','bridge','adaptive_prosthesis_4','adaptive_prosthesis_6','permanent_composite','permanent_zirconia']}
 ];
 const draftCatalog = new Map(PLAN_CATALOG.flatMap(cat=>
   cat.items.map(item=>[item.code, {...item, color:cat.color}])
@@ -966,7 +968,7 @@ function readDraft(){
     if(!code) continue;
     const item = draftCatalog.get(code);
     const price = line.querySelector('.draft-price').valueAsNumber;
-    if(!Number.isSafeInteger(price) || price<0){
+    if(!Number.isSafeInteger(price) || price<(item.minPrice ?? 0)){
       errors.push('Укажите цену в рублях для «'+item.label+'».');
       continue;
     }
@@ -1041,6 +1043,7 @@ draftDialog.addEventListener('input', event=>{
     }
     const price = fields.querySelector('.draft-price');
     price.disabled = !item;
+    price.min = item?.minPrice ?? 0;
     price.value = item?.defaultPrice ?? '';
   }
   refreshDraft();
@@ -1061,12 +1064,27 @@ function armProcedure(planKey, catKey, code){
     return;
   }
   if(item.allTeeth){
-    if(!PLANS[planKey].some(g=>g.code===item.code)){
+    if(PLANS[planKey].some(g=>g.code===item.code)) return;
+    function addService(price){
       const group = createPlanGroup(item, cat.color);
-      appendPlanRow(planKey, group, null, item.defaultPrice);
+      appendPlanRow(planKey, group, null, price);
       PLANS[planKey].push(group);
+      renderPlans();
     }
-    renderPlans();
+    if(item.defaultPrice===null){
+      customPrompt(`«${item.label}». Укажите стоимость в рублях`, '', value=>{
+        if(value===null) return;
+        const digits = value.replace(/\s/g, '');
+        const price = Number(digits);
+        if(!/^\d+$/.test(digits) || !Number.isSafeInteger(price) || price<1){
+          customAlert('Укажите цену целым числом больше нуля. Позиция не добавлена.');
+          return;
+        }
+        addService(price);
+      });
+    } else {
+      addService(item.defaultPrice);
+    }
     return;
   }
   const cur = armedProcedure[planKey];
