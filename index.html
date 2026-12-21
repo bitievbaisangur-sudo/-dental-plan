@@ -24,14 +24,17 @@
   .tooth-svg{width:100%; height:auto; display:block; cursor:pointer;}
   .tooth-svg.flip-v{transform:scaleY(-1);}
   .tooth-num{font-size:0.6rem; color:var(--ink-soft); font-weight:600;}
-  .tooth-num.selected{color:var(--select);}
+  .tooth-num.selected{color:var(--select); font-weight:800;}
+  .panel .tooth-cell{cursor:pointer; user-select:none; -webkit-user-select:none;}
+  .selection-summary{display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:12px; font-size:0.87rem;}
+  .chip.chip-mixed{border-color:var(--chip-color); border-style:dashed; color:var(--chip-color);}
   .bite-line{height:1px; background:var(--line); margin:4px 0;}
   .side-labels{display:flex; justify-content:space-between; padding:0 4%; font-size:0.72rem; color:var(--ink-soft); margin-top:2px;}
 
   .tooth-group .halo{opacity:0; transition:opacity .15s;}
   .tooth-group.selected .halo{opacity:1;}
   .tooth-group.hidden{visibility:hidden;}
-  .tooth-group:hover .halo{opacity:0.5;}
+  .tooth-group:not(.selected):hover .halo{opacity:0.5;}
 
   .below{display:grid; grid-template-columns:1.1fr 0.9fr; gap:16px; margin-top:18px; align-items:start;}
   @media (max-width:760px){ .below{grid-template-columns:1fr;} }
@@ -201,7 +204,7 @@
 
 <div class="wrap">
   <h1>Зубная формула и план лечения</h1>
-  <p class="sub">32 независимых объекта (tooth-11 … tooth-48), каждый со своей моделью данных. Клик по зубу — выбор/подсветка. Ниже — статус, диагнозы и три варианта плана лечения.</p>
+  <p class="sub">Выберите зуб. Чтобы добавить или убрать другие зубы, удерживайте Shift и нажимайте на них. Затем выберите общее состояние или диагноз.</p>
 
   <div class="case-header">
     <div class="case-field"><label>Пациент (ФИО)</label><div contenteditable="true">Фамилия Имя Отчество</div></div>
@@ -224,7 +227,7 @@
 
   <div class="below">
     <div class="info-panel">
-      <h3>Выбранный зуб — состояние (data model)</h3>
+      <h3>Исходное состояние зубов</h3>
       <div id="infoBody"><div class="empty">Кликните по зубу на схеме.</div></div>
     </div>
 
@@ -465,7 +468,7 @@ ALL_TEETH.forEach(n=>{
   };
 });
 
-let selectedFdi = null;
+const selectedTeeth = new Set();
 
 /* ===================== RENDER ===================== */
 function treatmentBadge(done, inProgress, flipVertically=false, date=''){
@@ -492,7 +495,7 @@ function toothMarkup(n){
   const isLower = n >= 30;
   const doneBadge = clinicalBadge(t, isLower);
   const svgHtml = `
-      <svg viewBox="0 0 34 70" class="tooth-svg${isLower?' flip-v':''}" id="tooth-${n}" data-fdi="${n}" onclick="selectTooth(${n})">
+      <svg viewBox="0 0 34 70" class="tooth-svg${isLower?' flip-v':''}" id="tooth-${n}" data-fdi="${n}">
         <g class="tooth-group" id="group-${n}">
           <ellipse class="halo" cx="17" cy="34" rx="16" ry="33" fill="none" stroke="var(--select)" stroke-width="2.5"/>
           <g id="tooth-${n}-root"></g>
@@ -501,7 +504,7 @@ function toothMarkup(n){
         </g>
       </svg>`;
   const numHtml = `<span class="tooth-num" id="num-${n}">${n}</span>`;
-  return `<div class="tooth-cell">${isLower ? svgHtml+numHtml : numHtml+svgHtml}</div>`;
+  return `<div class="tooth-cell" onmousedown="if(event.shiftKey) event.preventDefault()" onclick="selectTooth(${n}, event.shiftKey)">${isLower ? svgHtml+numHtml : numHtml+svgHtml}</div>`;
 }
 
 function findBridgeSpans(rowNums){
@@ -556,8 +559,8 @@ function applySelectionStyles(){
     const g = document.getElementById('group-'+n);
     const num = document.getElementById('num-'+n);
     if(!g) return;
-    g.classList.toggle('selected', n === selectedFdi);
-    if(num) num.classList.toggle('selected', n === selectedFdi);
+    g.classList.toggle('selected', selectedTeeth.has(n));
+    if(num) num.classList.toggle('selected', selectedTeeth.has(n));
   });
 }
 function applyHiddenStyles(){
@@ -569,8 +572,17 @@ function applyHiddenStyles(){
 }
 
 /* ===================== PUBLIC API ===================== */
-function selectTooth(fdi){
-  selectedFdi = Number(fdi);
+function selectTooth(fdi, additive=false){
+  const n = Number(fdi);
+  if(!TEETH[n]) return;
+  if(!additive) selectedTeeth.clear();
+  if(selectedTeeth.has(n)) selectedTeeth.delete(n);
+  else selectedTeeth.add(n);
+  applySelectionStyles();
+  renderInfoPanel();
+}
+function clearToothSelection(){
+  selectedTeeth.clear();
   applySelectionStyles();
   renderInfoPanel();
 }
@@ -597,12 +609,11 @@ function toggleClinicalDone(fdi, checked){
 function setStatus(fdi, status){
   TEETH[fdi].status = status;
   renderAll();
-  if(selectedFdi===Number(fdi)) selectTooth(fdi);
 }
 function toggleHide(fdi){
   TEETH[fdi]._hidden = !TEETH[fdi]._hidden;
   applyHiddenStyles();
-  if(selectedFdi===Number(fdi)) renderInfoPanel();
+  if(selectedTeeth.has(Number(fdi))) renderInfoPanel();
 }
 function addCondition(fdi, code){
   TEETH[fdi].conditions.push(code);
@@ -653,26 +664,32 @@ function itemActive(t, item){
   const arr = item.kind==='condition' ? t.conditions : t.procedures;
   return arr.includes(item.code);
 }
-function toggleClinicalItem(fdi, catKey, code){
+function toggleClinicalItem(catKey, code){
   const cat = CLINICAL_CATEGORIES.find(c=>c.key===catKey);
   const item = cat.items.find(i=>i.code===code);
-  if(item.kind==='status'){
-    setStatus(fdi, TEETH[fdi].status==='missing' ? 'healthy' : 'missing');
-    return;
+  const teeth = Array.from(selectedTeeth, n=>TEETH[n]);
+  const remove = teeth.every(tooth=>itemActive(tooth, item));
+  for(const tooth of teeth){
+    if(item.kind==='status'){
+      tooth.status = remove ? 'healthy' : 'missing';
+      continue;
+    }
+    const values = item.kind==='condition' ? tooth.conditions : tooth.procedures;
+    if(remove) values.splice(values.indexOf(code), 1);
+    else if(!values.includes(code)) values.push(code);
   }
-  const t = TEETH[fdi];
-  const arr = item.kind==='condition' ? t.conditions : t.procedures;
-  const idx = arr.indexOf(code);
-  if(idx>=0) arr.splice(idx,1); else arr.push(code);
   renderAll();
 }
 const openCategories = {};
 function onCategoryToggle(key, isOpen){ openCategories[key] = isOpen; }
-function clinicalCategoryMarkup(fdi, cat){
-  const t = TEETH[fdi];
+function clinicalCategoryMarkup(cat){
   const chips = cat.items.map(it=>{
-    const active = itemActive(t, it);
-    return `<button class="chip ${active?'chip-active':''}" style="--chip-color:${cat.color}" onclick="toggleClinicalItem(${fdi},'${cat.key}','${it.code}')">${it.label}</button>`;
+    const count = [...selectedTeeth].filter(n=>itemActive(TEETH[n], it)).length;
+    const active = count===selectedTeeth.size;
+    const mixed = count>0 && !active;
+    const stateClass = active ? 'chip-active' : mixed ? 'chip-mixed' : '';
+    const countLabel = mixed ? ` (${count} из ${selectedTeeth.size})` : '';
+    return `<button type="button" class="chip ${stateClass}" aria-pressed="${mixed?'mixed':active}" style="--chip-color:${cat.color}" onclick="toggleClinicalItem('${cat.key}','${it.code}')">${it.label}${countLabel}</button>`;
   }).join('');
   const openAttr = openCategories[cat.key] ? 'open' : '';
   return `
@@ -804,7 +821,7 @@ function planToothClick(planKey, tooth){
     quantity:1, discount:0, total:armed.item.defaultPrice, plan:planKey
   });
   renderPlans();
-  if(selectedFdi!==null) renderInfoPanel();
+  if(selectedTeeth.size) renderInfoPanel();
 }
 function removeToothPlanItem(groupId, tooth){
   const items = TEETH[tooth].financialPlanItems;
@@ -823,7 +840,7 @@ function removePlanTooth(planKey, groupId, tooth){
   group.rows.splice(index,1);
   removeToothPlanItem(groupId, tooth);
   renderPlans();
-  if(selectedFdi!==null) renderInfoPanel();
+  if(selectedTeeth.size) renderInfoPanel();
 }
 function removeGroupToothItems(group){
   group.rows.forEach(row=>{
@@ -836,7 +853,7 @@ function removePlanGroup(planKey, groupId){
   PLANS[planKey] = PLANS[planKey].filter(x=>x.id!==groupId);
   if(activeGroupId[planKey]===groupId) activeGroupId[planKey] = null;
   renderPlans();
-  if(selectedFdi!==null) renderInfoPanel();
+  if(selectedTeeth.size) renderInfoPanel();
 }
 function copyComplexPlan(targetKey){
   const target = PLAN_DEFS.find(plan=>plan.key===targetKey && plan.key!=='complex');
@@ -871,7 +888,7 @@ function copyComplexPlan(targetKey){
     activeGroupId[targetKey] = null;
     armedProcedure[targetKey] = null;
     renderPlans();
-    if(selectedFdi!==null) renderInfoPanel();
+    if(selectedTeeth.size) renderInfoPanel();
     renderGrandTotal();
   }
 
@@ -1087,9 +1104,20 @@ function codeLabel(code){
 }
 function renderInfoPanel(){
   const body = document.getElementById('infoBody');
-  if(selectedFdi === null){ body.innerHTML = '<div class="empty">Кликните по зубу на схеме.</div>'; return; }
+  if(!selectedTeeth.size){ body.innerHTML = '<div class="empty">Кликните по зубу на схеме.</div>'; return; }
+  const categoriesHtml = CLINICAL_CATEGORIES.map(clinicalCategoryMarkup).join('');
+  if(selectedTeeth.size>1){
+    const numbers = [...selectedTeeth].sort((a,b)=>a-b).join(', ');
+    body.innerHTML = `
+      <div class="selection-summary">
+        <b aria-live="polite">Выбрано зубов: ${selectedTeeth.size} · ${numbers}</b>
+        <button type="button" class="btn-ghost" onclick="clearToothSelection()">Снять выделение</button>
+      </div>
+      <div class="cat-list">${categoriesHtml}</div>`;
+    return;
+  }
+  const [selectedFdi] = selectedTeeth;
   const t = TEETH[selectedFdi];
-  const categoriesHtml = CLINICAL_CATEGORIES.map(cat => clinicalCategoryMarkup(selectedFdi, cat)).join('');
 
   const typeLine = `${SUBTYPE_LABELS[t.subtype] ? SUBTYPE_LABELS[t.subtype]+' ' : ''}${TYPE_LABELS[t.type]}, ${ARCH_LABELS[t.arch]}, ${SIDE_LABELS[t.side]}`;
   const statusLine = t.status === 'missing' ? 'отсутствует' : 'на месте';
@@ -1331,7 +1359,7 @@ function startNewPatient(){
     loadPlanComments();
     Object.keys(armedProcedure).forEach(k=> armedProcedure[k]=null);
     Object.keys(activeGroupId).forEach(k=> activeGroupId[k]=null);
-    selectedFdi = null;
+    selectedTeeth.clear();
 
     document.querySelectorAll('.case-field [contenteditable]').forEach((el,i)=>{
       if(i===2) return; // дату не трогаем
@@ -1382,7 +1410,7 @@ function loadPatientFile(file){
         if(fields[1] && data.case.doctor) fields[1].textContent = data.case.doctor;
         if(fields[2] && data.case.date) fields[2].textContent = data.case.date;
       }
-      selectedFdi = null;
+      selectedTeeth.clear();
       renderAll();
       renderPlans();
       customAlert('Карта пациента загружена.');
